@@ -1,0 +1,331 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net — deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email == 'dev8516sharma@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail()
+        || (isSignedIn()
+          && request.auth.token.email_verified == true
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMonthKey(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidMenuItem(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.price is number && data.price >= 0 && data.price <= 1000000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.available is bool
+        && isOptionalString(data, 'imageUrl', 1000)
+        && isOptionalString(data, 'description', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+
+    function isValidSale(data) {
+      return data.billNumber is string && data.billNumber.size() >= 3 && data.billNumber.size() <= 40 && data.billNumber.matches('^[A-Za-z0-9\\-]+$')
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 100
+        && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 10000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 10000000
+        && data.tax is number && data.tax >= 0 && data.tax <= 10000000
+        && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 10000000
+        && data.paymentMethod in ['Cash', 'UPI', 'Credit']
+        && data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= data.grandTotal + 0.01
+        && data.balanceDue is number && data.balanceDue >= 0 && data.balanceDue <= data.grandTotal + 0.01
+        && (data.amountPaid + data.balanceDue) >= data.grandTotal - 0.05
+        && (data.amountPaid + data.balanceDue) <= data.grandTotal + 0.05
+        && data.paymentStatus in ['Paid', 'Partial', 'Credit']
+        && data.customerName is string && data.customerName.size() <= 120
+        && data.customerMobile is string && data.customerMobile.size() <= 20
+        && isOptionalString(data, 'note', 300)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+
+    function isValidPayment(data) {
+      return data.saleId is string && isValidId(data.saleId)
+        && data.billNumber is string && data.billNumber.size() >= 3 && data.billNumber.size() <= 40
+        && data.customerName is string && data.customerName.size() <= 120
+        && data.customerMobile is string && data.customerMobile.size() <= 20
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.method in ['Cash', 'UPI', 'Credit']
+        && data.type in ['Sale Payment', 'Credit Settlement']
+        && isOptionalString(data, 'reference', 120)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && data.createdAt is timestamp
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+
+    function isValidExpense(data) {
+      return data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
+        && data.paymentMethod in ['Cash', 'UPI']
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+
+    function isValidSettings(data) {
+      return data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 100
+        && isOptionalString(data, 'address', 300)
+        && isOptionalString(data, 'phone', 30)
+        && data.adminWhatsapp is string && data.adminWhatsapp.size() >= 10 && data.adminWhatsapp.size() <= 20
+        && data.billPrefix is string && data.billPrefix.size() >= 1 && data.billPrefix.size() <= 10 && data.billPrefix.matches('^[A-Za-z0-9]+$')
+        && isOptionalString(data, 'billFooter', 200)
+        && isOptionalString(data, 'upiId', 120)
+        && isOptionalBool(data, 'gstEnabled')
+        && isOptionalNumber(data, 'gstPercent', 0, 28)
+        && (!('categories' in data) || (data.categories is list && data.categories.size() <= 40 && (data.categories.size() == 0 || data.categories[0] is string)))
+        && (!('expenseCategories' in data) || (data.expenseCategories is list && data.expenseCategories.size() <= 40 && (data.expenseCategories.size() == 0 || data.expenseCategories[0] is string)))
+        && isOptionalString(data, 'dailyClosingTime', 10)
+        && isOptionalString(data, 'timezone', 40)
+        && isOptionalBool(data, 'includeItemsInWhatsapp')
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
+    function isValidCounter(data) {
+      return isValidDateKey(data.dateKey)
+        && data.lastSeq is number && data.lastSeq >= 1 && data.lastSeq <= 999999
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyClosing(data) {
+      return isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && data.totalSales is number && data.totalSales >= 0 && data.totalSales <= 100000000
+        && data.totalOrders is number && data.totalOrders >= 0 && data.totalOrders <= 1000000
+        && data.cashReceived is number && data.cashReceived >= 0 && data.cashReceived <= 100000000
+        && data.upiReceived is number && data.upiReceived >= 0 && data.upiReceived <= 100000000
+        && data.creditSales is number && data.creditSales >= 0 && data.creditSales <= 100000000
+        && data.totalExpenses is number && data.totalExpenses >= 0 && data.totalExpenses <= 100000000
+        && data.netCollection is number && data.netCollection >= -100000000 && data.netCollection <= 100000000
+        && data.outstandingBalance is number && data.outstandingBalance >= 0 && data.outstandingBalance <= 100000000
+        && isOptionalString(data, 'notes', 400)
+        && data.closedAt is timestamp
+        && data.closedBy is string && data.closedBy.size() <= 128;
+    }
+
+    // --- Admin Registry (Console-managed only) ---
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- 1. Menu Collection ---
+    match /menu/{itemId} {
+      allow get: if isAdmin() && isValidId(itemId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().keys().hasAll(['name', 'price', 'category', 'available', 'createdAt', 'updatedAt', 'createdBy'])
+        && incoming().keys().hasOnly(['name', 'price', 'category', 'available', 'imageUrl', 'description', 'createdAt', 'updatedAt', 'createdBy'])
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'price', 'category', 'available', 'imageUrl', 'description', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // --- 2. Sales Collection ---
+    match /sales/{saleId} {
+      allow get: if isAdmin() && isValidId(saleId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(saleId)
+        && isValidSale(incoming())
+        && incoming().keys().hasAll(['billNumber', 'items', 'subtotal', 'discount', 'tax', 'grandTotal', 'paymentMethod', 'amountPaid', 'balanceDue', 'paymentStatus', 'customerName', 'customerMobile', 'dateKey', 'monthKey', 'createdAt', 'updatedAt', 'createdBy'])
+        && incoming().keys().hasOnly(['billNumber', 'items', 'subtotal', 'discount', 'tax', 'grandTotal', 'paymentMethod', 'amountPaid', 'balanceDue', 'paymentStatus', 'customerName', 'customerMobile', 'note', 'dateKey', 'monthKey', 'createdAt', 'updatedAt', 'createdBy'])
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(saleId)
+        && isValidSale(incoming())
+        && incoming().billNumber == existing().billNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['amountPaid', 'balanceDue', 'paymentStatus', 'note', 'customerName', 'customerMobile', 'updatedAt'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // --- 3. Payments Collection ---
+    match /payments/{paymentId} {
+      allow get: if isAdmin() && isValidId(paymentId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().keys().hasAll(['saleId', 'billNumber', 'customerName', 'customerMobile', 'amount', 'method', 'type', 'dateKey', 'monthKey', 'createdAt', 'createdBy'])
+        && incoming().keys().hasOnly(['saleId', 'billNumber', 'customerName', 'customerMobile', 'amount', 'method', 'type', 'reference', 'dateKey', 'monthKey', 'createdAt', 'createdBy'])
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin()
+        && (exists(/databases/$(database)/documents/sales/$(incoming().saleId)) || existsAfter(/databases/$(database)/documents/sales/$(incoming().saleId)));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // --- 4. Expenses Collection ---
+    match /expenses/{expenseId} {
+      allow get: if isAdmin() && isValidId(expenseId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().keys().hasAll(['category', 'amount', 'description', 'paymentMethod', 'dateKey', 'monthKey', 'createdAt', 'updatedAt', 'createdBy'])
+        && incoming().keys().hasOnly(['category', 'amount', 'description', 'paymentMethod', 'dateKey', 'monthKey', 'createdAt', 'updatedAt', 'createdBy'])
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'amount', 'description', 'paymentMethod', 'dateKey', 'monthKey', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isAdmin() && isValidId(expenseId);
+    }
+
+    // --- 5. Settings Collection ---
+    match /settings/{settingId} {
+      allow get: if isAdmin() && isValidId(settingId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(settingId)
+        && isValidSettings(incoming())
+        && incoming().keys().hasAll(['restaurantName', 'adminWhatsapp', 'billPrefix', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['restaurantName', 'address', 'phone', 'adminWhatsapp', 'billPrefix', 'billFooter', 'upiId', 'gstEnabled', 'gstPercent', 'categories', 'expenseCategories', 'dailyClosingTime', 'timezone', 'includeItemsInWhatsapp', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(settingId)
+        && isValidSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['restaurantName', 'address', 'phone', 'adminWhatsapp', 'billPrefix', 'billFooter', 'upiId', 'gstEnabled', 'gstPercent', 'categories', 'expenseCategories', 'dailyClosingTime', 'timezone', 'includeItemsInWhatsapp', 'updatedAt', 'updatedBy'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // --- 6. Atomic Bill Counters ---
+    match /bill_counters/{dateKey} {
+      allow get: if isAdmin() && isValidDateKey(dateKey);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidDateKey(dateKey)
+        && isValidCounter(incoming())
+        && incoming().keys().hasAll(['dateKey', 'lastSeq', 'updatedAt'])
+        && incoming().keys().hasOnly(['dateKey', 'lastSeq', 'updatedAt'])
+        && incoming().dateKey == dateKey
+        && incoming().lastSeq == 1
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidDateKey(dateKey)
+        && isValidCounter(incoming())
+        && incoming().dateKey == existing().dateKey
+        && incoming().lastSeq == existing().lastSeq + 1
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeq', 'updatedAt'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // --- 7. Daily Closing Snapshots ---
+    match /daily_closings/{dateKey} {
+      allow get: if isAdmin() && isValidDateKey(dateKey);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidDateKey(dateKey)
+        && isValidDailyClosing(incoming())
+        && incoming().keys().hasAll(['dateKey', 'monthKey', 'totalSales', 'totalOrders', 'cashReceived', 'upiReceived', 'creditSales', 'totalExpenses', 'netCollection', 'outstandingBalance', 'closedAt', 'closedBy'])
+        && incoming().keys().hasOnly(['dateKey', 'monthKey', 'totalSales', 'totalOrders', 'cashReceived', 'upiReceived', 'creditSales', 'totalExpenses', 'netCollection', 'outstandingBalance', 'notes', 'closedAt', 'closedBy'])
+        && incoming().dateKey == dateKey
+        && incoming().closedBy == request.auth.uid
+        && incoming().closedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidDateKey(dateKey)
+        && isValidDailyClosing(incoming())
+        && incoming().dateKey == existing().dateKey
+        && incoming().closedBy == request.auth.uid
+        && incoming().closedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['totalSales', 'totalOrders', 'cashReceived', 'upiReceived', 'creditSales', 'totalExpenses', 'netCollection', 'outstandingBalance', 'notes', 'closedAt', 'closedBy'])
+        && isAdmin();
+      allow delete: if false;
+    }
+  }
+}

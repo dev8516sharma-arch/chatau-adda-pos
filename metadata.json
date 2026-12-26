@@ -1,0 +1,6 @@
+{
+  "name": "CHATAU ADDA POS",
+  "description": "Mobile-first Restaurant POS Billing, Menu, Sales, Payments, Expenses, and Daily Closing Application for CHATAU ADDA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
